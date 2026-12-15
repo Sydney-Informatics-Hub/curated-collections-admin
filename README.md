@@ -1,5 +1,7 @@
 # Curated Collections — Omeka S Admin Notes
 
+Public website link: https://sydney-informatics-hub.github.io/curated-collections-admin/ 
+
 A single place for everything we've tested, found and decided about our curated collections and Omeka S installations. It's mainly for admins. If someone asks "do we have documentation on X?", the answer should be a link to a file in this repo.
 
 ## How this repo works
