@@ -27,6 +27,7 @@ Why not use Issues alone? Findings end up scattered across comments, closed issu
 | [004](docs/004-ocr-text-correction-options.md) | Options for OCR text correction by contributors | TBC | Module evaluation / decision | Recommendation made (Scripto) |
 | [005](docs/005-semantic-search-autocomplete.md) | Semantic search, autocomplete and smart search | General | Research (placeholder) | Open |
 | [006](docs/006-omeka-s-item-importer-testing.md) | Testing the Omeka S Item Importer | Demo site | Module evaluation (placeholder) | Open |
+| [007](docs/007-mapping-extensions-cluster-title-thumbnail.md) | Mapping Extensions: related item's title and thumbnail on map clusters (custom code) | Demo site | Limitation / fix | Resolved |
 
 **Status values:** Open · In progress · Decision needed · Resolved · Won't fix
 
