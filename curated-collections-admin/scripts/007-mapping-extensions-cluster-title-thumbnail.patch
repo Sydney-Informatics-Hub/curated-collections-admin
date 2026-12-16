@@ -1,0 +1,132 @@
+diff --git a/asset/js/MappingModule.js b/asset/js/MappingModule.js
+index f07507d..d9b8769 100644
+--- a/asset/js/MappingModule.js
++++ b/asset/js/MappingModule.js
+@@ -57,6 +57,64 @@ const MappingModule = {
+ 
+             const count = clusterMarkers.length;
+ 
++            // CUSTOM: if markers are tagged with an origin (author), show the author as a
++            // linked heading with their linked items listed underneath.
++            const esc = (str) => String(str ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
++            const propsOf = (m) => (m.feature && m.feature.geometry && m.feature.geometry.properties) || {};
++            if (clusterMarkers.some((m) => propsOf(m).origin_id)) {
++                const groups = new Map();
++                clusterMarkers.forEach((m, idx) => {
++                    const p = propsOf(m);
++                    const key = p.origin_id || "other";
++                    if (!groups.has(key)) {
++                        groups.set(key, { title: p.origin_title || "Other items", url: p.origin_url || "", thumb: p.origin_thumb || "", rows: [] });
++                    }
++                    if (!p.is_origin) {
++                        groups.get(key).rows.push(`<tr><td><a href="#" class="cluster-jump" data-marker-index="${idx}">${esc(p.title || "No title")}</a></td></tr>`);
++                    }
++                });
++                let sectionsHtml = "";
++                groups.forEach((g) => {
++                    const heading = g.url ? `<a href="${esc(g.url)}">${esc(g.title)}</a>` : esc(g.title);
++                    let thumbHtml = "";
++                    if (g.thumb) {
++                        const img = `<img src="${esc(g.thumb)}" alt="" style="width:48px;height:48px;object-fit:cover;border-radius:4px;flex-shrink:0;">`;
++                        thumbHtml = g.url ? `<a href="${esc(g.url)}">${img}</a>` : img;
++                    }
++                    sectionsHtml += `
++                        <div class="cluster-origin-header" style="display:flex;align-items:center;gap:10px;">
++                            ${thumbHtml}
++                            <h4 class="cluster-origin" style="margin:0;">${heading}</h4>
++                        </div>
++                        <p class="cluster-origin-count">${g.rows.length} linked ${g.rows.length === 1 ? "item" : "items"}</p>
++                        <div class="cluster-origin-list" style="margin-bottom:0.75rem;">
++                            <table class="table table-striped"><tbody>${g.rows.join("")}</tbody></table>
++                        </div>`;
++                });
++                // CUSTOM: one scrolling area for the whole popup, so every author in the cluster is reachable.
++                const originPopup = L.popup({ maxWidth: 420, maxHeight: 320, autoPan: true })
++                    .setLatLng(e.latlng)
++                    .setContent(`<div class="cluster-popup">${sectionsHtml}</div>`)
++                    .openOn(map);
++                const originContainer = originPopup.getElement();
++                if (!originContainer) return;
++                originContainer.querySelectorAll(".cluster-jump").forEach((a) => {
++                    a.addEventListener("click", function (ev) {
++                        ev.preventDefault();
++                        ev.stopPropagation();
++                        const m = clusterMarkers[parseInt(this.getAttribute("data-marker-index"), 10)];
++                        if (!m) return;
++                        map.closePopup();
++                        if (e.layer && e.layer.spiderfy) e.layer.spiderfy();
++                        map.panTo(m.getLatLng(), { animate: true });
++                        if (m.openPopup) m.openPopup();
++                        MappingModule.highlightMarker(map, m);
++                    });
++                });
++                return;
++            }
++            // END CUSTOM
++
+             let rowsHtml = "";
+             clusterMarkers.forEach((marker, idx) => {
+                 const title = marker.feature.geometry.properties ? marker.feature.geometry.properties.title : "No title";
+diff --git a/src/Controller/Site/IndexController.php b/src/Controller/Site/IndexController.php
+index 18adf91..e6904fc 100644
+--- a/src/Controller/Site/IndexController.php
++++ b/src/Controller/Site/IndexController.php
+@@ -416,12 +416,22 @@ class IndexController extends AbstractActionController
+         foreach ($featureResponse->getContent() as $feature) {
+ 
+             $origItemId = $feature->item()->id();
+-            if (empty($originalToLinked[$origItemId])) {
+-                continue;
+-            }
++            // CUSTOM: show the original (located) item itself, as well as its linked items.
++            $originalToLinked[$origItemId] = [$origItemId => true] + ($originalToLinked[$origItemId] ?? []);
+ 
+             // For each linked item, emit a feature row
+             foreach (array_keys($originalToLinked[$origItemId]) as $linkedId) {
++                // CUSTOM: skip repeats when an item has duplicate locations at the same spot.
++                static $emittedPairs = [];
++                $g = $feature->geography();
++                $geoKey = (method_exists($g, 'getLongitude') && method_exists($g, 'getLatitude'))
++                    ? $g->getLongitude() . ',' . $g->getLatitude()
++                    : 'feature' . $feature->id();
++                $pairKey = $origItemId . ':' . $linkedId . ':' . $geoKey;
++                if (isset($emittedPairs[$pairKey])) {
++                    continue;
++                }
++                $emittedPairs[$pairKey] = true;
+                 $displayItem  = $this->getItemById($linkedId, $api, $itemCache);
+                 if ($this->filterPropertiesOnly) {
+                     if ($displayItem) {
+@@ -432,6 +442,32 @@ class IndexController extends AbstractActionController
+                 $color        = $this->getItemColor($displayItem, $blockData, $api);
+                 $geo          = $feature->geography();
+                 $featureArray = $this->buildFeatureArray($geo, $displayItem->displayTitle());
++                // CUSTOM: tag each marker with the original (author) item it belongs to.
++                if (is_array($featureArray) && isset($featureArray['properties'])) {
++                    $origItem = $feature->item();
++                    $featureArray['properties']['origin_id']    = (int) $origItemId;
++                    $featureArray['properties']['origin_title'] = $origItem->displayTitle();
++                    $featureArray['properties']['origin_url']   = $origItem->url();
++                    $featureArray['properties']['is_origin']    = ((int) $linkedId === (int) $origItemId);
++                    // CUSTOM: author thumbnail - the item's own, else its first schema:associatedMedia item's.
++                    static $originThumbs = [];
++                    if (!array_key_exists($origItemId, $originThumbs)) {
++                        $thumb = $origItem->thumbnailDisplayUrl('square');
++                        if (!$thumb) {
++                            foreach ($origItem->value('schema:associatedMedia', ['all' => true]) ?: [] as $v) {
++                                $vr = $v->valueResource();
++                                if ($vr && $vr->id() !== $origItem->id()) {
++                                    $thumb = $vr->thumbnailDisplayUrl('square');
++                                    if ($thumb) {
++                                        break;
++                                    }
++                                }
++                            }
++                        }
++                        $originThumbs[$origItemId] = $thumb ?: null;
++                    }
++                    $featureArray['properties']['origin_thumb'] = $originThumbs[$origItemId];
++                }
+ 
+                 $features[] = [
+                     $feature->id(),
